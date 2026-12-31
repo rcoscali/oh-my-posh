@@ -14,6 +14,7 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 	mem "github.com/shirou/gopsutil/v4/mem"
 	terminal "github.com/wayneashleyberry/terminal-dimensions"
+	"golang.org/x/sys/unix"
 )
 
 func (term *Terminal) QueryWindowTitles(_, _ string) (string, error) {
@@ -99,6 +100,10 @@ func (term *Terminal) TerminalWidth() (int, error) {
 		width, err = resolveTerminalWidth(width, err, term.Getenv("COLUMNS"))
 	}
 
+	if width == 0 {
+		width, err = controllingTerminalWidth(err)
+	}
+
 	if err != nil {
 		log.Error(err)
 	}
@@ -122,6 +127,27 @@ func resolveTerminalWidth(width uint, terminalErr error, columns string) (uint, 
 	}
 
 	return uint(columnWidth), nil
+}
+
+// controllingTerminalWidth covers callers such as the Copilot CLI status line,
+// which pipe stdin and do not set COLUMNS.
+func controllingTerminalWidth(previousErr error) (uint, error) {
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return 0, errors.Join(previousErr, err)
+	}
+	defer tty.Close()
+
+	size, err := unix.IoctlGetWinsize(int(tty.Fd()), unix.TIOCGWINSZ)
+	if err != nil {
+		return 0, errors.Join(previousErr, err)
+	}
+
+	if size.Col == 0 {
+		return 0, previousErr
+	}
+
+	return uint(size.Col), nil
 }
 
 func (term *Terminal) Platform() string {
